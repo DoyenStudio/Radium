@@ -798,6 +798,68 @@ def test_fluid_schema_two_rejects_corrupt_values():
     expect(ValueError, lambda: api.create_fluid_storage({0: 10}, saved=saved))
 
 
+def test_snapshot_validation_rejects_bool_schema_extra_keys_and_duplicate_unicode():
+    api = service()
+    energy = api.create_energy_storage(100, 10)
+    saved_energy = api.save_energy(energy)
+    expect(ValueError, lambda: api.create_energy_storage(
+        100, saved=dict(saved_energy, schema=True)))
+    expect(ValueError, lambda: api.create_energy_storage(
+        100, saved=dict(saved_energy, extra=1)))
+    tank = api.create_fluid_storage({0: 100})
+    saved_fluid = api.save_fluid(tank)
+    expect(ValueError, lambda: api.create_fluid_storage(
+        {0: 100}, saved=dict(saved_fluid, extra=1)))
+    broken_slot = api.save_fluid(tank)
+    broken_slot["slots"]["0"]["extra"] = 1
+    expect(ValueError, lambda: api.create_fluid_storage({0: 100}, saved=broken_slot))
+    dup_props = api.save_fluid(tank)
+    dup_props["slots"]["0"] = {
+        "resource": {
+            "id": WATER,
+            "properties": {
+                "type": "dict",
+                "value": {
+                    "\xc3\xa9": {"type": "int", "value": "1"},
+                    u"\u00e9": {"type": "int", "value": "2"},
+                },
+            },
+        },
+        "amount": (1.0).hex(),
+        "infinite": False,
+    }
+    expect(ValueError, lambda: api.create_fluid_storage({0: 100}, saved=dup_props))
+
+
+def test_energy_and_fluid_reads_enforce_validity_and_commit_guard():
+    api = service()
+    alive = [True]
+    energy = api.create_energy_storage(100, 25)
+    energy.valid = lambda: alive[0]
+    combined = api.combine_energy((energy,), valid=lambda: alive[0])
+    voiding = api.create_voiding_energy(valid=lambda: alive[0])
+    tank = api.create_fluid_storage({0: 100})
+    tank.valid = lambda: alive[0]
+    fview = api.fluid_view(tank)
+    alive[0] = False
+    for action in (energy.get_amount, energy.get_capacity,
+                   combined.get_amount, combined.get_capacity,
+                   voiding.get_amount, tank.get_slots,
+                   tank.get_storage_ids, lambda: tank.get_amount(0),
+                   lambda: tank.get_capacity(0), lambda: tank.is_valid(0, WATER),
+                   fview.get_storage_ids):
+        expect(TransactionError, action)
+    alive[0] = True
+    api.manager.applying = True
+    try:
+        for action in (energy.get_amount, energy.get_capacity,
+                       tank.get_slots, lambda: tank.get_capacity(0),
+                       fview.get_storage_ids):
+            expect(TransactionError, action)
+    finally:
+        api.manager.applying = False
+
+
 def run():
     cases = sorted((name, value) for name, value in globals().items()
                    if name.startswith("test_") and callable(value))

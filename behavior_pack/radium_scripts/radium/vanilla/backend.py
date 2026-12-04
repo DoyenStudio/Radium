@@ -2,6 +2,7 @@
 """Verified ModSDK reads and synchronous writes; no scheduling or persistence."""
 from copy import deepcopy
 from ..core.transaction import TransactionError
+from ..core.values import integer_types
 from . import item_codec, rules
 
 
@@ -28,6 +29,7 @@ class Engine(object):
             data = self.items.GetItemBasicInfo(name, aux)
             if not data:
                 raise UnsupportedContainer("Unknown item %r" % (key,))
+            data = dict(data)
             if data.get("itemType") == "block":
                 data["_radium_block_states"] = self.states.GetBlockStatesFromAuxValue(name, aux)
             self._basic[key] = data
@@ -133,7 +135,7 @@ class ItemBackend(object):
                 resource, count, slot = item_codec.decode_entry(entry, self.engine.basic_info)
             except (TypeError, ValueError) as exc:
                 raise UnsupportedContainer("Native item cannot be represented losslessly: %s" % exc)
-            if slot in seen or slot not in range(self.size):
+            if slot in seen or not 0 <= slot < self.size:
                 raise UnsupportedContainer("Invalid native inventory slot")
             seen.add(slot)
             slots[slot] = (resource, count)
@@ -295,7 +297,8 @@ class CauldronBackend(object):
             raise UnsupportedContainer("Only ordinary water and lava are supported")
         level = states.get("fill_level")
         liquid = states.get("cauldron_liquid")
-        if level not in range(7) or liquid not in ("water", "lava"):
+        if (isinstance(level, bool) or not isinstance(level, integer_types) or
+                not (0 <= level <= 6) or liquid not in ("water", "lava")):
             raise UnsupportedContainer("Unknown cauldron liquid")
         if liquid == "lava" and level not in (0, 6):
             raise UnsupportedContainer("Partial lava cauldron is not supported")

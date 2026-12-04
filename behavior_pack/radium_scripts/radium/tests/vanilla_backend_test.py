@@ -622,6 +622,107 @@ def test_stacking_normalization_fallback_preserves_third_party_metadata():
     assert store.get_resource(1) == plain and store.get_amount(1) == 50
 
 
+def test_cauldron_rejects_bool_and_float_fill_levels_and_basic_info_does_not_mutate():
+    world = FakeWorld()
+    pos = world.add_cauldron(3)
+    api, registry, reports = setup(world)
+    registry.set_cauldron_interact(True)
+    for bad_level in (True, False, 1.0, 3.0):
+        world.states[(0, pos)]["fill_level"] = bad_level
+        assert api.query(api.FLUID, 0, pos, 1) is None
+    shared = {"maxStackSize": 64, "maxDurability": 0, "itemType": "block"}
+    world.GetItemBasicInfo = lambda name, aux=0: shared
+    info = registry.engine.basic_info("minecraft:stone", 0)
+    assert "_radium_block_states" in info
+    assert "_radium_block_states" not in shared
+
+
+def test_enchanted_durable_and_mod_enchanted_items_survive_transfers_snapshots_and_rollback():
+    world = FakeWorld()
+    barrel_a = world.add("minecraft:barrel", (0, 4, 0))
+    left = world.add("minecraft:chest", (2, 4, 0))
+    right = world.add("minecraft:chest", (3, 4, 0))
+    world.pair(left, right)
+    furnace = world.add("minecraft:furnace", (5, 4, 0), size=3)
+    barrel_b = world.add("minecraft:barrel", (7, 4, 0))
+    api, registry, reports = setup(world)
+
+    vanilla_sword = item_codec.canonical(item_resource("minecraft:diamond_sword", 0, {
+        "durability": 123,
+        "enchantData": [(9, 2), (17, 3)],
+        "extraId": "vanilla-sword-id",
+        "customTips": "vanilla tips",
+        "userData": {"display": {"Name": atom(8, "Enchanted Sword")}},
+    }), registry.engine.basic_info)
+    mod_ench_tag = {
+        "Damage": atom(3, 1400),
+        "ItemExtraID": atom(8, "mod-sword-id"),
+        "ench": [
+            {"id": atom(2, 9), "lvl": atom(2, 2), "modEnchant": atom(8, "")},
+            {"id": atom(2, -1), "lvl": atom(2, 3), "modEnchant": atom(8, "example:lifesteal")},
+        ],
+    }
+    mod_sword = item_codec.canonical(item_resource("minecraft:diamond_sword", 0, {
+        "durability": 161,
+        "enchantData": [(9, 2)],
+        "modEnchantData": [("example:lifesteal", 3)],
+        "userData": mod_ench_tag,
+    }), registry.engine.basic_info)
+
+    for sword, expected_damage in ((vanilla_sword, 1438), (mod_sword, 1400)):
+        world.seed(barrel_a, 0, sword, 1)
+        src = api.query(api.ITEM, 0, barrel_a, 1)
+        dbl = api.query(api.ITEM, 0, right, 1)
+        ft = api.query(api.ITEM, 0, furnace, 1)
+        dst = api.query(api.ITEM, 0, barrel_b, 1)
+        store = api.create_item_storage({0: 1}, 1)
+
+        # 1) API barrel -> paired double chest -> NBT furnace -> ItemStorage
+        with api.open_transaction() as tx:
+            assert api.move_item(src, dbl, sword, 1, tx) == 1
+            tx.commit()
+        assert src.get_amount(0) == 0 and dbl.get_resource(0) == sword
+        with api.open_transaction() as tx:
+            assert api.move_item(dbl, ft, sword, 1, tx) == 1
+            tx.commit()
+        furnace_entry = world.entities[(0, furnace)]["Items"][0]
+        assert furnace_entry["tag"]["Damage"] == atom(3, expected_damage)
+        assert furnace_entry["tag"]["ench"] == sword.properties["userData"]["ench"]
+
+        # Move furnace input to output slot 2, then extract via bottom face into radium storage
+        world.seed(furnace, 0, None, 0)
+        world.seed(furnace, 2, sword, 1)
+        fb = api.query(api.ITEM, 0, furnace, 0)
+        with api.open_transaction() as tx:
+            assert api.move_item(fb, store, sword, 1, tx) == 1
+            tx.commit()
+        assert fb.get_amount(2) == 0 and store.get_resource(0) == sword
+
+        # 2) Snapshot save & restore -> transfer into destination barrel
+        saved = api.save_item(store)
+        restored = api.create_item_storage({0: 1}, 1, saved=saved)
+        assert restored.get_resource(0) == sword
+        with api.open_transaction() as tx:
+            assert api.move_item(restored, dst, sword, 1, tx) == 1
+            tx.commit()
+        assert dst.get_resource(0) == sword and dst.get_amount(0) == 1
+        dst_entry = world.entities[(0, barrel_b)]["Items"][0]
+        assert dst_entry["tag"]["Damage"] == atom(3, expected_damage)
+        assert dst_entry["tag"]["ench"] == sword.properties["userData"]["ench"]
+
+        # 3) Failed write on target must restore exact NBT on source without corruption
+        before = deepcopy(world.entities)
+        world.slot_modes = ["ok", "false_after", "ok", "ok"]
+        with api.open_transaction() as tx:
+            assert api.move_item(dst, src, sword, 1, tx) == 1
+            error = expect(TransactionError, tx.commit)
+        assert not isinstance(error, RecoveryError)
+        assert world.entities == before and not api.manager.faults
+        assert dst.get_resource(0) == sword and src.get_amount(0) == 0
+        # Clean destination for next sword variant
+        world.seed(barrel_b, 0, None, 0)
+
+
 def run():
     cases = sorted((name, value) for name, value in globals().items()
                    if name.startswith("test_") and callable(value))

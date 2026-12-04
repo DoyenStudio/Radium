@@ -153,6 +153,47 @@ def test_custom_enchantments_preserve_verified_tag_but_do_not_guess_encoding():
     expect(ValueError, lambda: canonical(unknown))
 
 
+def test_mixed_vanilla_and_mod_enchantments_with_durability_roundtrip():
+    tag = {
+        "ench": [
+            {"id": atom(2, 9), "lvl": atom(2, 2), "modEnchant": atom(8, "")},
+            {"id": atom(2, 17), "lvl": atom(2, 3), "modEnchant": atom(8, "")},
+            {"id": atom(2, -1), "lvl": atom(2, 2), "modEnchant": atom(8, "example:lifesteal")},
+            {"lvl": atom(2, 1), "modEnchant": atom(8, "example:reach")},
+        ],
+        "Damage": atom(3, 1438),
+        "display": {"Name": atom(8, "mixed ench sword")},
+    }
+    raw_stack = {
+        "newItemName": "minecraft:diamond_sword", "newAuxValue": 0, "count": 1,
+        "durability": 123,
+        "enchantData": [(9, 2), (17, 3)],
+        "modEnchantData": [("example:lifesteal", 2), ("example:reach", 1)],
+        "extraId": "mixed-probe",
+        "customTips": "mixed tips",
+        "userData": tag,
+        "isDiggerItem": True,
+    }
+    resource, count = decode_stack(raw_stack, basic)
+    assert count == 1
+    entry = encode_entry(resource, 1, 4, basic_info=basic)
+    assert entry["tag"]["Damage"] == atom(3, 1438)
+    assert entry["tag"]["ench"] == tag["ench"]
+    assert decode_entry(entry, basic) == (resource, 1, 4)
+    rebuilt = api_stack(resource, 1, basic)
+    rebuilt.update({
+        "durability": 123,
+        "enchantData": [(17, 3), (9, 2)],
+        "modEnchantData": [("example:reach", 1), ("example:lifesteal", 2)],
+    })
+    assert decode_stack(rebuilt, basic) == (resource, 1)
+    # Conflicting modEnchantData level or durability must be rejected.
+    bad_mod = dict(raw_stack, modEnchantData=[("example:lifesteal", 9), ("example:reach", 1)])
+    expect(ValueError, lambda: decode_stack(bad_mod, basic))
+    bad_dur = dict(raw_stack, durability=124)
+    expect(ValueError, lambda: decode_stack(bad_dur, basic))
+
+
 def test_remaining_durability_conversion_and_default_zero_damage():
     full = item_resource("minecraft:diamond_sword", 0, {"durability": 1561})
     assert canonical(full, basic) == item_resource("minecraft:diamond_sword")

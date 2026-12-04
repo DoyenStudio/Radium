@@ -360,9 +360,23 @@ def lava_transition(fixture):
 def metadata_resource(fixture, kind):
     if kind == "sword":
         return fixture.resource("minecraft:diamond_sword", 0, {
-            "durability": 123, "enchantData": [(9, 2)],
+            "durability": 123, "enchantData": [(9, 2), (17, 3)],
             "extraId": "radium-native-validation", "customTips": "metadata roundtrip",
             "userData": {"display": {"Name": atom(8, "radium validation sword")}}})
+    if kind == "mod_enchant_sword":
+        return fixture.resource("minecraft:diamond_sword", 0, {
+            "durability": 161,
+            "enchantData": [(9, 2)],
+            "modEnchantData": [("radium:test_ench", 3)],
+            "extraId": "radium-mod-ench-validation",
+            "userData": {
+                "Damage": atom(3, 1400),
+                "display": {"Name": atom(8, "radium mod enchant sword")},
+                "ench": [
+                    {"id": atom(2, 9), "lvl": atom(2, 2), "modEnchant": atom(8, "")},
+                    {"id": atom(2, -1), "lvl": atom(2, 3), "modEnchant": atom(8, "radium:test_ench")},
+                ],
+            }})
     if kind == "filled_shulker":
         entry = fixture.codec.encode_entry(fixture.resource("minecraft:stone"), 7, 0,
                                             basic_info=fixture.engine.basic_info)
@@ -392,13 +406,32 @@ def metadata_roundtrip(fixture, kind, native_nbt):
         # item to output via test setup, then exercise the real bottom wrapper.
         fixture.seed_nbt(THIRD, ((2, resource, 1),))
         source, target = fixture.port(THIRD, 0), fixture.port(SECOND)
+    # Also verify radium ItemStorage + save_item snapshot roundtrip along the way.
+    store = fixture.api.create_item_storage({0: 1}, 1)
     with fixture.api.open_transaction() as tx:
-        assert fixture.api.move_item(source, target, resource, 1, tx) == 1
+        assert fixture.api.move_item(source, store, resource, 1, tx) == 1
+        tx.commit()
+    restored = fixture.api.create_item_storage({0: 1}, 1, saved=fixture.api.save_item(store))
+    assert restored.get_resource(0) == resource
+    with fixture.api.open_transaction() as tx:
+        assert fixture.api.move_item(restored, target, resource, 1, tx) == 1
         tx.commit()
     assert target.get_resource(0) == resource and target.get_amount(0) == 1
-    decoded = fixture.codec.decode_stack(fixture.items.GetContainerItem(
-        SECOND, 0, DIMENSION, True), fixture.engine.basic_info)
+    raw = fixture.items.GetContainerItem(SECOND, 0, DIMENSION, True)
+    decoded = fixture.codec.decode_stack(raw, fixture.engine.basic_info)
     assert decoded == (resource, 1), (kind, decoded, resource)
+    if kind == "sword":
+        assert raw.get("durability") == 123, raw
+        assert sorted(raw.get("enchantData", [])) == [(9, 2), (17, 3)], raw
+        assert raw.get("userData", {}).get("Damage") == atom(3, 1438), raw
+    elif kind == "mod_enchant_sword":
+        assert raw.get("durability") == 161, raw
+        assert sorted(raw.get("enchantData", [])) == [(9, 2)], raw
+        assert raw.get("userData", {}).get("Damage") == atom(3, 1400), raw
+        assert raw.get("userData", {}).get("ench") == resource.properties["userData"]["ench"], raw
+        return {"raw_modEnchantData": raw.get("modEnchantData"),
+                "raw_enchantData": raw.get("enchantData"),
+                "raw_durability": raw.get("durability")}
 
 
 def metadata_unknown_fields(fixture):
@@ -435,7 +468,7 @@ def cases(rules):
         for end in range(7):
             result.append(("cauldron/water/%d_to_%d" % (start, end), water_transition, (start, end)))
     result.append(("cauldron/lava_bucket", lava_transition, ()))
-    for kind in ("sword", "filled_shulker", "bundle_marker"):
+    for kind in ("sword", "mod_enchant_sword", "filled_shulker", "bundle_marker"):
         for native_nbt in (False, True):
             result.append(("metadata/%s/%s" % (kind, "nbt" if native_nbt else "api"),
                            metadata_roundtrip, (kind, native_nbt)))

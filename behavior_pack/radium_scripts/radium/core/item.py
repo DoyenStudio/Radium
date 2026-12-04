@@ -52,7 +52,7 @@ class ItemHandler(object):
         return frozenset(self.cells.values())
 
     def _check(self, tx=None):
-        self.manager.assert_thread()
+        self.manager.assert_access()
         if tx is not None:
             if tx.manager is not self.manager:
                 raise TransactionError("Item handler belongs to a different manager")

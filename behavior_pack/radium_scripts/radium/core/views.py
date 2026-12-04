@@ -23,7 +23,7 @@ class EndpointView(object):
         return self.handler.storage_ids
 
     def _check(self, tx=None):
-        self.manager.assert_thread()
+        self.manager.assert_access()
         if tx is not None:
             if tx.manager is not self.manager:
                 raise TransactionError("View belongs to a different manager")
@@ -90,6 +90,7 @@ class FluidView(EndpointView):
         self.accepts = accepts
 
     def get_storage_ids(self, slots=None):
+        self._check()
         selected = self.slots if slots is None else tuple(slots)
         if any(s not in self.slots for s in selected):
             raise ValueError("Unknown view slot")

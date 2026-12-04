@@ -20,7 +20,10 @@ def save_energy(handler):
 
 
 def read_energy(data):
-    if not isinstance(data, dict) or data.get("schema") != SCHEMA:
+    if (not isinstance(data, dict) or set(data) != set(("schema", "limbs")) or
+            isinstance(data["schema"], bool) or
+            not isinstance(data["schema"], integer_types) or
+            data["schema"] != SCHEMA):
         raise ValueError("Invalid energy snapshot schema")
     limbs = data.get("limbs")
     if not isinstance(limbs, list) or not limbs:
@@ -50,18 +53,23 @@ def save_fluid(handler):
 
 
 def read_fluids(data, capacities):
-    if (not isinstance(data, dict) or not isinstance(data.get("schema"), integer_types) or
+    if (not isinstance(data, dict) or set(data) != set(("schema", "slots")) or
+            not isinstance(data.get("schema"), integer_types) or
             isinstance(data.get("schema"), bool) or
             data.get("schema") not in (SCHEMA, FLUID_SCHEMA)):
         raise ValueError("Invalid fluid snapshot schema")
     schema = data["schema"]
     records = data.get("slots")
-    if not isinstance(records, dict) or set(records) != set(str(s) for s in capacities):
+    if (not isinstance(records, dict) or
+            any(not isinstance(key, string_types) for key in records) or
+            set(records) != set(str(s) for s in capacities)):
         raise ValueError("Snapshot slots must exactly match configured slots")
     states = {}
     for slot, capacity in capacities.items():
         record = records[str(slot)]
-        if not isinstance(record, dict) or not isinstance(record.get("infinite"), bool):
+        if (not isinstance(record, dict) or
+                set(record) != set(("resource", "amount", "infinite")) or
+                not isinstance(record.get("infinite"), bool)):
             raise ValueError("Invalid fluid record")
         encoded = record.get("amount")
         if schema == FLUID_SCHEMA:

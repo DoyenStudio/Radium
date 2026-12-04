@@ -28,7 +28,7 @@ class CauldronHandler(object):
         return self.get_storage_ids()
 
     def _check(self, tx=None):
-        self.manager.assert_thread()
+        self.manager.assert_access()
         if tx is not None:
             if tx.manager is not self.manager:
                 raise TransactionError("Handler belongs to a different manager")

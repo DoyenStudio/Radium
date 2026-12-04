@@ -34,15 +34,27 @@ class FluidHandler(object):
     def storage_ids(self):
         return frozenset(self.cells.values())
 
+    def _check(self, tx=None):
+        self.manager.assert_access()
+        if tx is not None:
+            if tx.manager is not self.manager:
+                raise TransactionError("Handler belongs to a different manager")
+            tx.guard(lambda: self.valid())
+        elif not self.valid():
+            raise TransactionError("Fluid handler is no longer available")
+
     def get_storage_ids(self, slots=None):
+        self._check()
         return frozenset(self.cells[s] for s in (self.cells if slots is None else slots))
 
     def get_slots(self):
+        self._check()
         return tuple(self.cells)
 
     def _read(self, slot, tx):
+        self._check(tx)
         cell = self.cells[slot]
-        return tx.read(cell) if tx else cell.get()
+        return tx.read(cell) if tx is not None else cell.get()
 
     def get_resource(self, slot, tx=None):
         resource, amount = self._read(slot, tx)
@@ -52,11 +64,13 @@ class FluidHandler(object):
         return self._read(slot, tx)[1]
 
     def get_capacity(self, slot, fluid_id=None):
+        self._check()
         if fluid_id is not None and not self.is_valid(slot, fluid_id):
             return 0.0
         return self.capacity(slot)
 
     def is_valid(self, slot, fluid_id):
+        self._check()
         fluid_id = normalize_fluid(fluid_id)
         return slot in self.input_slots and self.accepts(slot, fluid_id)
 
@@ -64,9 +78,7 @@ class FluidHandler(object):
         fluid_id = normalize_fluid(fluid_id)
         amount = fluid_amount(amount)
         total = 0.0
-        if tx.manager is not self.manager:
-            raise TransactionError("Handler belongs to a different manager")
-        tx.guard(self.valid)
+        self._check(tx)
         slots = self.input_slots if slot is None else (slot,)
         for index in slots:
             if index not in self.cells or not self.is_valid(index, fluid_id):
@@ -102,9 +114,7 @@ class FluidHandler(object):
         fluid_id = normalize_fluid(fluid_id)
         amount = fluid_amount(amount)
         total = 0.0
-        if tx.manager is not self.manager:
-            raise TransactionError("Handler belongs to a different manager")
-        tx.guard(self.valid)
+        self._check(tx)
         slots = self.output_slots if slot is None else (slot,)
         for index in slots:
             if index not in self.cells or index not in self.output_slots:

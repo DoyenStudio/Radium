@@ -34,17 +34,26 @@ class EnergyHandler(object):
     def _value(value):
         return value() if callable(value) else value
 
+    def _check(self, tx=None):
+        self.manager.assert_access()
+        if tx is not None:
+            if tx.manager is not self.manager:
+                raise TransactionError("Handler belongs to a different manager")
+            tx.guard(lambda: self.valid())
+        elif not self.valid():
+            raise TransactionError("Energy handler is no longer available")
+
     def get_amount(self, tx=None):
-        return sum(tx.read(c) if tx else c.get() for c in self.cells)
+        self._check(tx)
+        return sum(tx.read(c) if tx is not None else c.get() for c in self.cells)
 
     def get_capacity(self):
+        self._check()
         return sum(self.capacity(c) for c in self.cells)
 
     def _transfer(self, amount, tx, inserting):
         amount = energy_amount(amount)
-        if tx.manager is not self.manager:
-            raise TransactionError("Handler belongs to a different manager")
-        tx.guard(self.valid)
+        self._check(tx)
         allowed = lambda: self._value(self.can_insert if inserting else self.can_extract)
         if not allowed():
             return 0
@@ -104,7 +113,17 @@ class CombinedEnergyHandler(object):
     def storage_ids(self):
         return frozenset(c for h in self.handlers for c in h.storage_ids)
 
+    def _check(self, tx=None):
+        self.manager.assert_access()
+        if tx is not None:
+            if tx.manager is not self.manager:
+                raise TransactionError("Handler belongs to a different manager")
+            tx.guard(lambda: self.valid())
+        elif not self.valid():
+            raise TransactionError("Energy handler is no longer available")
+
     def get_amount(self, tx=None):
+        self._check(tx)
         seen = set()
         total = 0
         for handler in self.handlers:
@@ -115,6 +134,7 @@ class CombinedEnergyHandler(object):
         return total
 
     def get_capacity(self):
+        self._check()
         seen = set()
         total = 0
         for handler in self.handlers:
@@ -127,9 +147,7 @@ class CombinedEnergyHandler(object):
     def _transfer(self, amount, tx, inserting):
         amount = energy_amount(amount)
         remaining = amount
-        if tx.manager is not self.manager:
-            raise TransactionError("Handler belongs to a different manager")
-        tx.guard(self.valid)
+        self._check(tx)
         seen = set()
         for handler in self.handlers:
             if seen.intersection(handler.storage_ids):
@@ -156,12 +174,11 @@ class VoidingEnergyHandler(EnergyHandler):
             on_insert=on_insert, valid=valid)
 
     def get_amount(self, tx=None):
+        self._check(tx)
         return 0
 
     def insert(self, amount, tx):
         amount = energy_amount(amount)
-        if tx.manager is not self.manager:
-            raise TransactionError("Handler belongs to a different manager")
-        tx.guard(self.valid)
+        self._check(tx)
         tx.record((self.owner, "in"), self.on_insert, amount)
         return amount

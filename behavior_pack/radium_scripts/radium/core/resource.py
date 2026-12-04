@@ -107,8 +107,16 @@ def _read_node(record):
     if not isinstance(record, dict) or set(record) != set(("type", "value")):
         raise ValueError("Invalid fluid property record")
     kind, value = record["type"], record["value"]
+    if not isinstance(kind, string_types):
+        raise ValueError("Invalid fluid property type")
     if kind == "dict" and isinstance(value, dict):
-        return dict((_text(k), _read_node(v)) for k, v in value.items())
+        result = {}
+        for k, v in value.items():
+            k = _text(k)
+            if k in result:
+                raise ValueError("Duplicate normalized property key")
+            result[k] = _read_node(v)
+        return result
     if kind == "list" and isinstance(value, list):
         return [_read_node(v) for v in value]
     if not isinstance(value, string_types):
@@ -118,7 +126,7 @@ def _read_node(record):
     if kind == "bool" and value in ("0", "1"):
         return value == "1"
     if kind == "str":
-        return value
+        return _text(value)
     if kind == "int":
         result = int(value)
         if str(result) == value:
