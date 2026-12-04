@@ -530,8 +530,8 @@ with api.open_transaction() as tx:
 
 服务端组件启动时自动注册受支持的原版物品容器（通过 `query(api.ITEM, ...)` 查询）。炼药锅内置流体 provider **默认关闭**，需操作员通过指令显式开启：
 
-- 启用：`/radium function enable cauldron_interact`（启用后可通过 `query(api.FLUID, ...)` 查询）
-- 关闭：`/radium function disable cauldron_interact`（关闭后旧句柄失效，需重新查询）
+- 启用：`/radium feature enable cauldron_interact`（启用后可通过 `query(api.FLUID, ...)` 查询）
+- 关闭：`/radium feature disable cauldron_interact`（关闭后旧句柄失效，需重新查询）
 
 开关按世界保存；运输模组可通过 `get_provider_revision(api.FLUID)` 感知状态变化。若第三方模组已为任意一种炼药锅注册了流体 provider，启用指令会报告冲突并保留第三方注册。独立内存测试实例 `TransferService` 不会自动连接游戏或注册原版容器。
 

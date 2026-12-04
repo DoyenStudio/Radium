@@ -43,10 +43,10 @@ class RadiumServer(serverApi.GetServerSystemCls()):
             version = ".".join(map(str, self.component.API_VERSION))
             event["return_msg_key"] = "radium API %s" % version
             return
-        if (len(args) != 3 or args[0] != "function" or args[1] not in ("enable", "disable")
+        if (len(args) != 3 or args[0] != "feature" or args[1] not in ("enable", "disable")
                 or args[2] != "cauldron_interact"):
             event["return_failed"] = True
-            event["return_msg_key"] = "用法：/radium function <enable|disable> cauldron_interact"
+            event["return_msg_key"] = "用法：/radium feature <enable|disable> cauldron_interact"
             return
         enabled = args[1] == "enable"
         vanilla = self.component.vanilla

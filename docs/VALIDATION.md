@@ -52,7 +52,7 @@
 ### 炼药锅功能开关
 
 - 游戏服务端 `Python 2.7.13` 环境下的源码隔离测试与服务端组件自测均通过 `168/168` 项（含新增版本查询与炼药锅功能开关用例）。
-- 游戏内 `/radium version`、`/radium function enable cauldron_interact` 与 `/radium function disable cauldron_interact` 均执行正常，未知功能名被拒绝。
+- 游戏内 `/radium version`、`/radium feature enable cauldron_interact` 与 `/radium feature disable cauldron_interact` 均执行正常，未知功能名被拒绝。
 - 启用 `cauldron_interact` 并完整重载世界后，仍可正常查询装有 `500 mB` 水的炼药锅；关闭后同位置查询返回 `None` 且旧句柄抛出 `TransactionError`；重新启用后储量仍保持 `500 mB`。
 
 ---
@@ -75,7 +75,7 @@ assert result["ok"] and result["total"] >= 168
 - `isolated_tests.py`：隔离加载源码并运行全量内存回归测试；
 - `native_validation.py`、`native_failure_validation.py`、`hopper_validation.py`：验证原生容器读写、失败恢复与漏斗面规则；
 - `persistence_validation.py`：保存前执行 `seed`，退出重进后执行 `verify_and_cleanup` 校验持久化一致性（需待异步报告标记 `done=True` 后再重载或复用测试区）；
-- 运行基于服务端组件的流体管道验证脚本前，请先执行 `/radium function enable cauldron_interact`；独立原生容器验证脚本会在其内部测试注册表中自动启用炼药锅。
+- 运行基于服务端组件的流体管道验证脚本前，请先执行 `/radium feature enable cauldron_interact`；独立原生容器验证脚本会在其内部测试注册表中自动启用炼药锅。
 
 上述脚本生成的验证报告默认写入仓库根目录下的 `.cache/` 目录（已被 `.gitignore` 排除），不会提交至版本库。发布打包前已核对 `manifest.json`、入口模块与 `API_VERSION` 均统一为 `1.3.0`，全部 UUID 唯一且静态语法检查无错误。
 

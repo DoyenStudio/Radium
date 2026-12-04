@@ -87,8 +87,8 @@ with api.open_transaction() as tx:
 | 指令 | 说明 |
 | :--- | :--- |
 | `/radium version` | 显示当前服务端组件的 API 版本号 |
-| `/radium function enable cauldron_interact` | 为普通炼药锅和熔岩炼药锅启用内置流体端口 |
-| `/radium function disable cauldron_interact` | 关闭内置炼药锅流体端口，已有端口句柄立即失效 |
+| `/radium feature enable cauldron_interact` | 为普通炼药锅和熔岩炼药锅启用内置流体端口 |
+| `/radium feature disable cauldron_interact` | 关闭内置炼药锅流体端口，已有端口句柄立即失效 |
 
 > [!NOTE]
 > `cauldron_interact` 默认处于**关闭**状态；已有世界升级至 `1.3.0` 及以上版本时也需显式执行启用指令。

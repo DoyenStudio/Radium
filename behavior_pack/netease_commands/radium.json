@@ -7,8 +7,8 @@
         {"name": "version", "type": "enum", "options": ["version"]}
     ],
     "args1": [
-        {"name": "function", "type": "enum", "options": ["function"]},
+        {"name": "feature", "type": "enum", "options": ["feature"]},
         {"name": "action", "type": "enum", "options": ["enable", "disable"]},
-        {"name": "function_name", "type": "enum", "options": ["cauldron_interact"]}
+        {"name": "feature_name", "type": "enum", "options": ["cauldron_interact"]}
     ]
 }
