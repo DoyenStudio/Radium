@@ -7,6 +7,10 @@ from .item_resource import item_amount, normalize_item
 
 
 def item_slot(slot):
+    if type(slot) is int:
+        if slot < 0:
+            raise ValueError("Item slots must be nonnegative integers")
+        return slot
     if isinstance(slot, bool) or not isinstance(slot, integer_types) or slot < 0:
         raise ValueError("Item slots must be nonnegative integers")
     return slot
@@ -19,11 +23,17 @@ class ItemHandler(object):
             raise ValueError("Item handlers need at least one slot")
         for slot in cells:
             item_slot(slot)
-        self.cells = OrderedDict(sorted(cells.items()))
-        if len(set(self.cells.values())) != len(self.cells):
+        sorted_items = sorted(cells.items())
+        cell_values = [cell for _, cell in sorted_items]
+        if len(set(cell_values)) != len(cell_values):
             raise ValueError("Each item slot needs a distinct cell")
-        if any(cell.manager is not self.manager for cell in self.cells.values()):
+        manager = cell_values[0].manager
+        if any(cell.manager is not manager for cell in cell_values):
             raise ValueError("All cells must belong to one manager")
+        self._manager = manager
+        self.cells = OrderedDict(sorted_items)
+        self._slots = tuple(slot for slot, _ in sorted_items)
+        self._storage_ids = frozenset(cell_values)
         if not callable(capacity):
             raise TypeError("Item capacity must be a slot callback")
         if not callable(stack_limit):
@@ -33,30 +43,33 @@ class ItemHandler(object):
                 raise TypeError("Item predicates must be callable")
         self.capacity = capacity
         self.stack_limit = stack_limit
-        self.input_slots = tuple(self.cells) if input_slots is None else tuple(input_slots)
-        self.output_slots = tuple(self.cells) if output_slots is None else tuple(output_slots)
+        self.input_slots = self._slots if input_slots is None else tuple(input_slots)
+        self.output_slots = self._slots if output_slots is None else tuple(output_slots)
         for selected in (self.input_slots, self.output_slots):
             for slot in selected:
                 item_slot(slot)
             if len(set(selected)) != len(selected) or any(s not in cells for s in selected):
                 raise ValueError("Slot filters must name unique existing slots")
+        self._input_set = frozenset(self.input_slots)
+        self._output_set = frozenset(self.output_slots)
         self.accepts = accepts or (lambda slot, resource: True)
         self.valid = valid or (lambda: True)
+        self._valid_guard = lambda: self.valid()
 
     @property
     def manager(self):
-        return next(iter(self.cells.values())).manager
+        return self._manager
 
     @property
     def storage_ids(self):
-        return frozenset(self.cells.values())
+        return self._storage_ids
 
     def _check(self, tx=None):
-        self.manager.assert_access()
+        self._manager.assert_access()
         if tx is not None:
-            if tx.manager is not self.manager:
+            if tx.manager is not self._manager:
                 raise TransactionError("Item handler belongs to a different manager")
-            tx.guard(lambda: self.valid())
+            tx.guard(self._valid_guard)
         elif not self.valid():
             raise TransactionError("Item handler is no longer available")
 
@@ -67,11 +80,13 @@ class ItemHandler(object):
 
     def get_slots(self):
         self._check()
-        return tuple(self.cells)
+        return self._slots
 
     def get_storage_ids(self, slots=None):
         self._check()
-        selected = self.cells if slots is None else tuple(slots)
+        if slots is None:
+            return self._storage_ids
+        selected = tuple(slots)
         for slot in selected:
             self._slot(slot)
         return frozenset(self.cells[slot] for slot in selected)

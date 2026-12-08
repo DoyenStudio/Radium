@@ -8,6 +8,7 @@ class NativeOwner(object):
     def __init__(self, manager, backend, size):
         self.manager, self.backend = manager, backend
         self.alive = True
+        self.handlers = {}
         self.memory = {}
         self.cells = {}
         for slot in range(size):

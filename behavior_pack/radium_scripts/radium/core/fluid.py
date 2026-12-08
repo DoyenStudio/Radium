@@ -12,44 +12,53 @@ class FluidHandler(object):
         if not cells or any(isinstance(s, bool) or not isinstance(s, integer_types)
                             or s < 0 for s in cells):
             raise ValueError("Fluid handlers need nonempty, nonnegative integer slots")
-        self.cells = OrderedDict(sorted(cells.items()))
-        if len(set(self.cells.values())) != len(self.cells):
+        sorted_items = sorted(cells.items())
+        cell_values = [cell for _, cell in sorted_items]
+        if len(set(cell_values)) != len(cell_values):
             raise ValueError("Each fluid slot needs a distinct cell")
-        if any(c.manager is not self.manager for c in self.cells.values()):
+        manager = cell_values[0].manager
+        if any(c.manager is not manager for c in cell_values):
             raise ValueError("All cells must belong to one manager")
+        self._manager = manager
+        self.cells = OrderedDict(sorted_items)
+        self._slots = tuple(slot for slot, _ in sorted_items)
+        self._storage_ids = frozenset(cell_values)
         self.capacity = capacity
-        self.input_slots = tuple(self.cells) if input_slots is None else tuple(input_slots)
-        self.output_slots = tuple(self.cells) if output_slots is None else tuple(output_slots)
+        self.input_slots = self._slots if input_slots is None else tuple(input_slots)
+        self.output_slots = self._slots if output_slots is None else tuple(output_slots)
         for slots in (self.input_slots, self.output_slots):
             if len(set(slots)) != len(slots) or any(s not in cells for s in slots):
                 raise ValueError("Slot filters must name unique existing slots")
         self.accepts = accepts or (lambda slot, fluid: True)
         self.valid = valid or (lambda: True)
+        self._valid_guard = lambda: self.valid()
 
     @property
     def manager(self):
-        return next(iter(self.cells.values())).manager
+        return self._manager
 
     @property
     def storage_ids(self):
-        return frozenset(self.cells.values())
+        return self._storage_ids
 
     def _check(self, tx=None):
-        self.manager.assert_access()
+        self._manager.assert_access()
         if tx is not None:
-            if tx.manager is not self.manager:
+            if tx.manager is not self._manager:
                 raise TransactionError("Handler belongs to a different manager")
-            tx.guard(lambda: self.valid())
+            tx.guard(self._valid_guard)
         elif not self.valid():
             raise TransactionError("Fluid handler is no longer available")
 
     def get_storage_ids(self, slots=None):
         self._check()
-        return frozenset(self.cells[s] for s in (self.cells if slots is None else slots))
+        if slots is None:
+            return self._storage_ids
+        return frozenset(self.cells[s] for s in slots)
 
     def get_slots(self):
         self._check()
-        return tuple(self.cells)
+        return self._slots
 
     def _read(self, slot, tx):
         self._check(tx)

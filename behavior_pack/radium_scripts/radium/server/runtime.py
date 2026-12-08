@@ -10,6 +10,10 @@ from radium_scripts.tooldelta.events.server.block import (
 CAULDRON_SETTING = "radium:cauldron_interact"
 
 
+def _horizontal_cluster(x, y, z):
+    return ((x, y, z), (x - 1, y, z), (x + 1, y, z), (x, y, z - 1), (x, y, z + 1))
+
+
 class RadiumServer(serverApi.GetServerSystemCls()):
     def __init__(self, namespace, name):
         super(RadiumServer, self).__init__(namespace, name)
@@ -25,10 +29,11 @@ class RadiumServer(serverApi.GetServerSystemCls()):
             self.component.vanilla.set_cauldron_interact(True)
         CustomCommandTriggerServerEvent.Listen(self, self._on_command)
         OnSimTickServerEvent.Listen(self, self._on_tick)
-        for event in (BlockRemoveServerEvent, BlockNeighborChangedServerEvent,
-                      EntityPlaceBlockAfterServerEvent, ChunkAcquireDiscardedServerEvent,
-                      ChunkLoadedServerEvent):
-            event.Listen(self, self._invalidate)
+        BlockRemoveServerEvent.Listen(self, self._on_block_remove)
+        EntityPlaceBlockAfterServerEvent.Listen(self, self._on_block_place)
+        BlockNeighborChangedServerEvent.Listen(self, self._on_neighbor_changed)
+        ChunkAcquireDiscardedServerEvent.Listen(self, self._on_chunk_discarded)
+        ChunkLoadedServerEvent.Listen(self, self._on_chunk_loaded)
 
     def _save_cauldron_setting(self):
         enabled = self.component.vanilla.cauldron_interact
@@ -63,6 +68,56 @@ class RadiumServer(serverApi.GetServerSystemCls()):
     def _on_tick(self, event):
         if self.component is not None:
             self.component.tick()
+
+    def _on_block_remove(self, event):
+        if self.component is None:
+            return
+        dim = event.get("dimension")
+        x, y, z = event.get("x"), event.get("y"), event.get("z")
+        if dim is not None and x is not None and y is not None and z is not None:
+            self.component.invalidate_world_event(dim, _horizontal_cluster(x, y, z))
+        else:
+            self.component.invalidate()
+
+    def _on_block_place(self, event):
+        if self.component is None:
+            return
+        dim = event.get("dimensionId")
+        x, y, z = event.get("x"), event.get("y"), event.get("z")
+        if dim is not None and x is not None and y is not None and z is not None:
+            self.component.invalidate_world_event(dim, _horizontal_cluster(x, y, z))
+        else:
+            self.component.invalidate()
+
+    def _on_neighbor_changed(self, event):
+        if self.component is None:
+            return
+        dim = event.get("dimensionId")
+        nx = event.get("neighborPosX")
+        ny = event.get("neighborPosY")
+        nz = event.get("neighborPosZ")
+        px, py, pz = event.get("posX"), event.get("posY"), event.get("posZ")
+        if dim is not None and nx is not None and ny is not None and nz is not None:
+            positions = _horizontal_cluster(nx, ny, nz)
+            if px is not None and py is not None and pz is not None:
+                positions = positions + ((px, py, pz),)
+            self.component.invalidate_world_event(dim, positions)
+        else:
+            self.component.invalidate()
+
+    def _on_chunk_discarded(self, event):
+        if self.component is None:
+            return
+        dim = event.get("dimension")
+        cx, cz = event.get("chunkPosX"), event.get("chunkPosZ")
+        if dim is not None and cx is not None and cz is not None:
+            self.component.invalidate_world_event(dim, chunk=(cx, cz))
+        else:
+            self.component.invalidate()
+
+    def _on_chunk_loaded(self, event):
+        if self.component is not None:
+            self.component.invalidate_world_event()
 
     def _invalidate(self, event):
         if self.component is not None:

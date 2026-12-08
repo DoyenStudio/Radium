@@ -43,12 +43,24 @@ class Engine(object):
             raise TransactionError("Native block is unavailable")
         return block
 
-    def nbt(self, dimension, pos):
+    def raw_nbt(self, dimension, pos):
         data = self.blocks.GetBlockEntityData(dimension, pos)
         if not isinstance(data, dict):
             raise UnsupportedContainer("Native block entity is unavailable")
         if value(data, "LootTable", ""):
             raise UnsupportedContainer("Unopened loot is owned by the game")
+        return data
+
+    def validate_nbt(self, dimension, pos):
+        data = self.raw_nbt(dimension, pos)
+        try:
+            item_codec._validate_nbt(data)
+        except (TypeError, ValueError) as exc:
+            raise UnsupportedContainer("Native NBT cannot be restored safely: %s" % exc)
+        return data
+
+    def nbt(self, dimension, pos):
+        data = self.raw_nbt(dimension, pos)
         try:
             return item_codec._copy_nbt(data)
         except (TypeError, ValueError) as exc:
@@ -71,11 +83,15 @@ class ItemBackend(object):
         self.api_slots = self.kind not in ("furnace", "brewing")
         if paired:
             self.size = 54
-        self.identity = self._identity()
-        for position in self.positions:
-            self._validate_entries(engine.nbt(dimension, position))
+        self.identity = self._identity(pos, block, paired)
+        self.validate_live_nbt()
 
-    def _validate_entries(self, data):
+    def validate_live_nbt(self):
+        for position in self.positions:
+            self._validate_entries(self.engine.validate_nbt(self.dimension, position),
+                                   trusted_nbt=True)
+
+    def _validate_entries(self, data, trusted_nbt=False):
         entries = data.get("Items", [])
         if not isinstance(entries, list):
             raise UnsupportedContainer("Unknown native inventory format")
@@ -85,25 +101,30 @@ class ItemBackend(object):
         seen = set()
         for entry in entries:
             try:
-                resource, count, slot = item_codec.decode_entry(entry, self.engine.basic_info)
+                slot = item_codec.validate_entry(entry, self.engine.basic_info,
+                                                 trusted_nbt=trusted_nbt)
             except (TypeError, ValueError) as exc:
                 raise UnsupportedContainer("Native item cannot be restored losslessly: %s" % exc)
             if slot in seen or not 0 <= slot < capacity:
                 raise UnsupportedContainer("Invalid or duplicate physical inventory slot")
             seen.add(slot)
 
-    def _identity(self):
+    def _identity(self, known_pos=None, known_block=None, known_pair=None):
         result = []
         for position in self.positions:
-            block = self.engine.block(self.dimension, position)
+            if position == known_pos and known_block is not None:
+                block = known_block
+                pair = known_pair
+            else:
+                block = self.engine.block(self.dimension, position)
+                pair = (self.engine.blocks.GetChestPairedPosition(position, self.dimension)
+                        if block["name"] in rules.CHESTS else None)
             profile = rules.profile(block["name"])
             if profile is None:
                 raise TransactionError("Native container was replaced")
             kind, size = profile
             if kind != self.kind:
                 raise TransactionError("Native container type changed")
-            pair = (self.engine.blocks.GetChestPairedPosition(position, self.dimension)
-                    if block["name"] in rules.CHESTS else None)
             expected = (self.positions[1] if position == self.positions[0]
                         else self.positions[0]) if len(self.positions) == 2 else None
             if (tuple(pair) if pair else None) != expected:
@@ -124,7 +145,7 @@ class ItemBackend(object):
         if self._identity() != self.identity:
             raise TransactionError("Native container identity changed")
 
-    def _decode_nbt(self, data):
+    def _decode_nbt(self, data, trusted_nbt=False):
         slots = [(None, 0)] * self.size
         seen = set()
         entries = data.get("Items", [])
@@ -132,7 +153,8 @@ class ItemBackend(object):
             raise UnsupportedContainer("Unknown native inventory format")
         for entry in entries:
             try:
-                resource, count, slot = item_codec.decode_entry(entry, self.engine.basic_info)
+                resource, count, slot = item_codec.decode_entry(
+                    entry, self.engine.basic_info, trusted_nbt=trusted_nbt)
             except (TypeError, ValueError) as exc:
                 raise UnsupportedContainer("Native item cannot be represented losslessly: %s" % exc)
             if slot in seen or not 0 <= slot < self.size:
@@ -145,9 +167,11 @@ class ItemBackend(object):
         self.check()
         if self.api_slots:
             for position in self.positions:
-                self.engine.nbt(self.dimension, position)
+                self.engine.validate_nbt(self.dimension, position)
             return self._decode_api_slot(slot)
-        return self._decode_nbt(self.engine.nbt(self.dimension, self.anchor))[slot]
+        return self._decode_nbt(
+            self.engine.validate_nbt(self.dimension, self.anchor),
+            trusted_nbt=True)[slot]
 
     def _decode_api_slot(self, slot):
         try:
@@ -162,23 +186,21 @@ class ItemBackend(object):
         # The native slot setter adds this bookkeeping flag even to single
         # barrels/shulkers. Actual pairing is independently guarded by _identity.
         for record in data:
-            self._validate_entries(record)
+            self._validate_entries(record, trusted_nbt=True)
             record.pop("forceunpair", None)
         if self.api_slots:
             slots = tuple(self._decode_api_slot(slot) for slot in range(self.size))
         else:
-            slots = self._decode_nbt(data[0])
+            slots = self._decode_nbt(data[0], trusted_nbt=True)
         return {"slots": slots, "nbt": data}
 
     def write_slots(self, before, final, touched, token):
-        self.check()
         if self.capture() != before:
             raise TransactionError("Native inventory changed before write")
         if self.api_slots:
             expected = list(before["slots"])
-            for slot in touched:
-                self.check()
-                if self.capture() != token["observed"]:
+            for index, slot in enumerate(touched):
+                if index > 0 and self.capture() != token["observed"]:
                     raise TransactionError("Native inventory changed during write")
                 resource, count = final[slot]
                 stack = item_codec.api_stack(resource, count, self.engine.basic_info)
@@ -222,8 +244,8 @@ class ItemBackend(object):
                 raise TransactionError("Native write changed unrelated block data")
 
     def restore(self, token):
-        self.check()
         if not token["attempted"]:
+            self.check()
             return
         current = self.capture()
         if current == token["before"]:
@@ -255,9 +277,8 @@ class ItemBackend(object):
         before = token["before"]
         observed = token["observed"]
         expected = list(observed["slots"])
-        for slot in reversed(token["touched"]):
-            self.check()
-            if self.capture() != observed:
+        for index, slot in enumerate(reversed(token["touched"])):
+            if index > 0 and self.capture() != observed:
                 raise TransactionError("Native inventory changed during restoration")
             if expected[slot] == before["slots"][slot]:
                 continue

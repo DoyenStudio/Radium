@@ -10,36 +10,40 @@ class EnergyHandler(object):
         self.cells = tuple(cells)
         if not self.cells or len(set(self.cells)) != len(self.cells):
             raise ValueError("Energy handlers need nonempty, unique cells")
-        if any(c.manager is not self.cells[0].manager for c in self.cells):
+        manager = self.cells[0].manager
+        if any(c.manager is not manager for c in self.cells):
             raise ValueError("All cells must belong to one manager")
+        self._manager = manager
+        self._storage_ids = frozenset(self.cells)
         self.capacity = capacity
         self.can_insert = can_insert
         self.can_extract = can_extract
         self.max_insert = max_insert
         self.max_extract = max_extract
         self.valid = valid or (lambda: True)
+        self._valid_guard = lambda: self.valid()
         self.on_insert = on_insert
         self.on_extract = on_extract
         self.owner = self if owner is None else owner
 
     @property
     def manager(self):
-        return self.cells[0].manager
+        return self._manager
 
     @property
     def storage_ids(self):
-        return frozenset(self.cells)
+        return self._storage_ids
 
     @staticmethod
     def _value(value):
         return value() if callable(value) else value
 
     def _check(self, tx=None):
-        self.manager.assert_access()
+        self._manager.assert_access()
         if tx is not None:
-            if tx.manager is not self.manager:
+            if tx.manager is not self._manager:
                 raise TransactionError("Handler belongs to a different manager")
-            tx.guard(lambda: self.valid())
+            tx.guard(self._valid_guard)
         elif not self.valid():
             raise TransactionError("Energy handler is no longer available")
 
@@ -54,19 +58,18 @@ class EnergyHandler(object):
     def _transfer(self, amount, tx, inserting):
         amount = energy_amount(amount)
         self._check(tx)
-        allowed = lambda: self._value(self.can_insert if inserting else self.can_extract)
-        if not allowed():
+        raw_allowed = self.can_insert if inserting else self.can_extract
+        if not (raw_allowed() if callable(raw_allowed) else raw_allowed):
             return 0
-        tx.guard(lambda: bool(allowed()))
-        limit_field = lambda: self._value(self.max_insert if inserting else self.max_extract)
-        limit = limit_field()
-        tx.guard(lambda: limit_field() == limit)
+        raw_limit = self.max_insert if inserting else self.max_extract
+        limit = raw_limit() if callable(raw_limit) else raw_limit
         remaining = amount if limit is None else min(amount, energy_amount(limit))
         total = 0
+        checked_caps = []
         for cell in self.cells:
             stored = energy_amount(tx.read(cell))
             capacity = energy_amount(self.capacity(cell))
-            tx.guard(lambda c=cell, cap=capacity: self.capacity(c) == cap)
+            checked_caps.append((cell, capacity))
             available = max(0, capacity - stored) if inserting else stored
             moved = min(remaining, available)
             if moved:
@@ -75,8 +78,24 @@ class EnergyHandler(object):
                 remaining -= moved
             if remaining == 0:
                 break
+        caps = tuple(checked_caps)
+
+        def transfer_guard():
+            flag = self.can_insert if inserting else self.can_extract
+            if not bool(flag() if callable(flag) else flag):
+                return False
+            cur_limit = self.max_insert if inserting else self.max_extract
+            if (cur_limit() if callable(cur_limit) else cur_limit) != limit:
+                return False
+            for c, cap in caps:
+                if self.capacity(c) != cap:
+                    return False
+            return True
+
+        tx._add_guard(transfer_guard)
         callback = self.on_insert if inserting else self.on_extract
-        tx.record((self.owner, "in" if inserting else "out"), callback, total)
+        if callback is not None and total != 0:
+            tx.record((self.owner, "in" if inserting else "out"), callback, total)
         return total
 
     def insert(self, amount, tx):

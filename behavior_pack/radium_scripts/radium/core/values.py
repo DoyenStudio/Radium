@@ -9,12 +9,18 @@ except NameError:
     integer_types = (int,)
     string_types = (str,)
 
+_NUMERIC_TYPES = integer_types + (float,)
+
 EPSILON = 1e-6
 INFINITY = float("inf")
 
 
 def energy_amount(value):
-    if isinstance(value, bool) or not isinstance(value, integer_types + (float,)):
+    if type(value) is int:
+        if value < 0:
+            raise ValueError("FE must be non-negative")
+        return value
+    if isinstance(value, bool) or not isinstance(value, _NUMERIC_TYPES):
         raise TypeError("FE must be a non-negative integer")
     if isinstance(value, float):
         if math.isnan(value) or math.isinf(value) or value != int(value):
@@ -25,7 +31,7 @@ def energy_amount(value):
 
 
 def fluid_amount(value):
-    if isinstance(value, bool) or not isinstance(value, integer_types + (float,)):
+    if isinstance(value, bool) or not isinstance(value, _NUMERIC_TYPES):
         raise TypeError("Fluid amount must be numeric")
     value = float(value)
     if math.isnan(value) or math.isinf(value) or value < 0:
@@ -65,8 +71,13 @@ def fluid_delta(stored, requested, inserting, capacity=None):
 
 
 def resource_id(value):
-    if (not isinstance(value, string_types) or value.count(":") != 1 or
-            not all(value.split(":")) or any(c.isspace() for c in value)):
+    if not isinstance(value, string_types):
+        raise ValueError("Resource ID must use namespace:name")
+    colon = value.find(":")
+    if colon <= 0 or colon >= len(value) - 1 or value.find(":", colon + 1) != -1:
+        raise ValueError("Resource ID must use namespace:name")
+    parts = value.split()
+    if len(parts) != 1 or len(parts[0]) != len(value):
         raise ValueError("Resource ID must use namespace:name")
     return value
 

@@ -13,6 +13,7 @@ class EndpointView(object):
     def __init__(self, handler, valid):
         self.handler = handler
         self.valid = valid or (lambda: True)
+        self._valid_guard = lambda: self.valid()
 
     @property
     def manager(self):
@@ -23,11 +24,12 @@ class EndpointView(object):
         return self.handler.storage_ids
 
     def _check(self, tx=None):
-        self.manager.assert_access()
+        mgr = self.handler.manager
+        mgr.assert_access()
         if tx is not None:
-            if tx.manager is not self.manager:
+            if tx.manager is not mgr:
                 raise TransactionError("View belongs to a different manager")
-            tx.guard(lambda: self.valid())
+            tx.guard(self._valid_guard)
         elif not self.valid():
             raise TransactionError("View is no longer available")
 
@@ -52,17 +54,24 @@ class EnergyView(EndpointView):
     def _transfer(self, amount, tx, inserting):
         amount = energy_amount(amount)
         self._check(tx)
-        allowed = lambda: _value(self.can_insert if inserting else self.can_extract)
-        if not allowed():
+        raw_allowed = self.can_insert if inserting else self.can_extract
+        if not (raw_allowed() if callable(raw_allowed) else raw_allowed):
             return 0
-        tx.guard(lambda: bool(allowed()))
-        limit_field = lambda: _value(self.max_insert if inserting else self.max_extract)
-        limit = limit_field()
-        tx.guard(lambda: limit_field() == limit)
+        raw_limit = self.max_insert if inserting else self.max_extract
+        limit = raw_limit() if callable(raw_limit) else raw_limit
+
+        def view_guard():
+            flag = self.can_insert if inserting else self.can_extract
+            if not bool(flag() if callable(flag) else flag):
+                return False
+            cur_limit = self.max_insert if inserting else self.max_extract
+            return (cur_limit() if callable(cur_limit) else cur_limit) == limit
+
+        tx._add_guard(view_guard)
         if limit is not None:
             amount = min(amount, energy_amount(limit))
         return (self.handler.insert(amount, tx) if inserting
-                else self.handler.extract(amount, tx))
+                 else self.handler.extract(amount, tx))
 
     def insert(self, amount, tx):
         return self._transfer(amount, tx, True)

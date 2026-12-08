@@ -2,8 +2,9 @@
 """Native item boundary regressions; run only in the game's Python 2.7.13."""
 import traceback
 from ..core.item_resource import item_resource
+from ..core.values import resource_id
 from ..vanilla.item_codec import (canonical, decode_stack, decode_entry,
-                                  encode_entry, api_stack)
+                                  encode_entry, api_stack, validate_entry)
 
 
 def atom(kind, value):
@@ -269,6 +270,26 @@ def test_empty_and_numeric_boundaries_are_explicit():
         expect((TypeError, ValueError), lambda: api_stack("minecraft:stone", count))
     for slot in (True, -1, 128, 1.0):
         expect((TypeError, ValueError), lambda: encode_entry("minecraft:stone", 1, slot))
+
+
+def test_validate_entry_and_resource_id_reject_identical_boundary_faults():
+    entry = sword_entry()
+    assert validate_entry(entry) == 0
+    for bad_id in ("", ":", "a:", ":b", "a:b:c", " a:b", "a:b ", "a :b",
+                   "a:\tb", "a:b\n", u"a:\u00a0b"):
+        expect(ValueError, lambda value=bad_id: resource_id(value))
+    air_entry = encode_entry("minecraft:stone", 1, 2)
+    air_entry["Name"] = atom(8, "minecraft:air")
+    expect(ValueError, lambda: validate_entry(air_entry))
+    scalar_tag = encode_entry("minecraft:stone", 1, 2)
+    scalar_tag["tag"] = atom(8, "not-a-compound")
+    expect(TypeError, lambda: validate_entry(scalar_tag))
+    dup_unicode = encode_entry("minecraft:stone", 1, 2)
+    dup_unicode["tag"] = {"\xc3\xa9": atom(1, 1), u"\u00e9": atom(1, 2)}
+    expect(ValueError, lambda: validate_entry(dup_unicode))
+    bad_restrict = encode_entry("minecraft:stone", 1, 2)
+    bad_restrict["CanDestroy"] = [atom(2, 1)]
+    expect(ValueError, lambda: validate_entry(bad_restrict))
 
 
 def run():

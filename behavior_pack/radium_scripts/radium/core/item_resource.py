@@ -10,6 +10,10 @@ _STACK_FIELDS = frozenset(("newItemName", "itemName", "newAuxValue",
 
 def item_amount(value):
     """Counts and auxiliary values are exact integers, never bools or floats."""
+    if type(value) is int:
+        if value < 0:
+            raise ValueError("Item amount must be non-negative")
+        return value
     if isinstance(value, bool) or not isinstance(value, integer_types):
         raise TypeError("Item amount must be a non-negative integer")
     if value < 0:

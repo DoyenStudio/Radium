@@ -723,6 +723,32 @@ def test_enchanted_durable_and_mod_enchanted_items_survive_transfers_snapshots_a
         world.seed(barrel_b, 0, None, 0)
 
 
+def test_cached_face_handlers_and_targeted_position_or_chunk_invalidation():
+    world = FakeWorld()
+    left = world.add("minecraft:chest", (0, 4, 0))
+    right = world.add("minecraft:chest", (1, 4, 0))
+    world.pair(left, right)
+    far = world.add("minecraft:barrel", (32, 4, 32))
+    api, registry, reports = setup(world)
+    p1 = api.query(api.ITEM, 0, left, 1)
+    p2 = api.query(api.ITEM, 0, right, 1)
+    far_port = api.query(api.ITEM, 0, far, 2)
+    assert p1.handler is p2.handler
+    assert p1.handler.owner is p2.handler.owner
+    # Targeted position invalidation evicts the paired chest without evicting far barrel.
+    registry.invalidate_positions(0, (right,))
+    assert not p1.handler.owner.alive and far_port.handler.owner.alive
+    expect(TransactionError, lambda: p1.get_amount(0))
+    assert far_port.get_amount(0) == 0
+    # Re-query paired chest, then evict far barrel's chunk (2, 2) only.
+    renewed = api.query(api.ITEM, 0, left, 1)
+    assert renewed.handler.owner is not p1.handler.owner
+    registry.invalidate_chunk(0, 2, 2)
+    assert renewed.handler.owner.alive and not far_port.handler.owner.alive
+    expect(TransactionError, lambda: far_port.get_amount(0))
+    assert renewed.get_amount(0) == 0
+
+
 def run():
     cases = sorted((name, value) for name, value in globals().items()
                    if name.startswith("test_") and callable(value))

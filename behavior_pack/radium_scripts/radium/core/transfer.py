@@ -60,28 +60,37 @@ def _distribute(source, targets, amount, tx, extract, insert, validate=energy_am
 
 def _distribute_attempt(source, targets, offered, tx, extract, insert, validate,
                         allowed=None):
+    is_fluid = validate is fluid_amount
     with tx.manager.open(tx) as work:
         remaining = offered
-        moved = 0.0 if validate is fluid_amount else 0
+        moved = 0.0 if is_fluid else 0
         seen = set(source.storage_ids)
-        for target in targets:
-            # Shared controller ports and overlapping combined handlers are aliases.
-            if seen.intersection(target.storage_ids):
-                continue
-            seen.update(target.storage_ids)
-            with tx.manager.open(work) as attempt:
-                accepted = validate(insert(target, remaining, attempt))
+        if len(targets) == 1 and not is_fluid:
+            target = targets[0]
+            if not seen.intersection(target.storage_ids):
+                accepted = validate(insert(target, remaining, work))
                 if accepted < 0 or accepted > remaining:
                     raise TransactionError("Handler returned an invalid insertion amount")
-                total = (exact_fluid_sum(moved, accepted) if validate is fluid_amount
-                         else moved + accepted)
-                if total is None or total > offered:
+                moved = accepted
+        else:
+            for target in targets:
+                # Shared controller ports and overlapping combined handlers are aliases.
+                if seen.intersection(target.storage_ids):
                     continue
-                attempt.commit()
-                moved = total
-                remaining = offered - moved
-            if moved == offered:
-                break
+                seen.update(target.storage_ids)
+                with tx.manager.open(work) as attempt:
+                    accepted = validate(insert(target, remaining, attempt))
+                    if accepted < 0 or accepted > remaining:
+                        raise TransactionError("Handler returned an invalid insertion amount")
+                    total = (exact_fluid_sum(moved, accepted) if is_fluid
+                             else moved + accepted)
+                    if total is None or total > offered:
+                        continue
+                    attempt.commit()
+                    moved = total
+                    remaining = offered - moved
+                if moved == offered:
+                    break
         if allowed is not None and moved not in allowed:
             return 0.0
         if moved > 0:
