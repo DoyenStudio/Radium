@@ -20,13 +20,13 @@
 - [4. 能力注册与查询](#4-能力注册与查询)
 - [5. 能量能力（FE）](#5-能量能力fe)
 - [6. 流体能力（Fluid）](#6-流体能力fluid)
-- [7. 物品能力（自 1.2.0 起）](#7-物品能力自-120-起)
+- [7. 物品能力](#7-物品能力)
 - [8. 转移语义与自定义端点协议](#8-转移语义与自定义端点协议)
   - [8.1 通用转移与别名消重](#81-通用转移与别名消重)
   - [8.2 自定义端点基础协议与视图委托](#82-自定义端点基础协议与视图委托)
-  - [8.3 可选协议：流体量化提取（自 1.3.0 起）](#83-可选协议流体量化提取自-130-起)
-  - [8.4 可选协议：物品身份规范化（自 1.3.0 起）](#84-可选协议物品身份规范化自-130-起)
-- [9. 原版容器适配（自 1.3.0 起）](#9-原版容器适配自-130-起)
+  - [8.3 可选协议：流体量化提取](#83-可选协议流体量化提取)
+  - [8.4 可选协议：物品身份规范化](#84-可选协议物品身份规范化)
+- [9. 原版容器适配](#9-原版容器适配)
 - [10. 原生 NBT 安全快照与恢复](#10-原生-nbt-安全快照与恢复)
 - [11. 游戏内验证与接入检查](#11-游戏内验证与接入检查)
 - [附录：公开接口速查表](#附录公开接口速查表)
@@ -71,11 +71,10 @@ def push_up(dimension, source_pos):
             moved = api.move_energy(source, target, 200, tx)
             tx.commit()
         return moved
-    except api.TransactionError as exc:
-        recovery_error = getattr(api, "RecoveryError", None)
-        if recovery_error is not None and isinstance(exc, recovery_error):
-            # 原值无法确认恢复：交给宿主报告并停止相关库存的调度。
-            raise
+    except api.RecoveryError:
+        # 原值无法确认恢复：交给宿主报告并停止相关库存的调度。
+        raise
+    except api.TransactionError:
         # 端口可能已卸载或重绑，交给宿主下一轮重新查询。
         return 0
 ```
@@ -128,14 +127,11 @@ def register_battery(api, loaded_batteries):
 | `api.TransactionError` | 异常类（继承 `RuntimeError`） | 事务冲突、过期代理、非法报价或可恢复原生提交失败 |
 | `api.RecoveryError` | 异常类（继承 `TransactionError`） | 原生写入失败且无法确认完整补偿，携带 `fault_id` 并触发故障隔离 |
 
-### 版本特性兼容矩阵
+### 版本兼容约定
 
-| 最低版本要求 | 新增能力 |
-| :--- | :--- |
-| `(1, 0, 0)` | 基础 FE / 流体存储、事务系统、能力注册与查询、原生 NBT 快照 |
-| `(1, 1, 0)` | 不可变流体身份与属性（`fluid_resource`、`get_fluid_id`、`get_fluid_properties`）、流体快照 Schema 2 |
-| `(1, 2, 0)` | 完整物品能力（`api.ITEM`、物品身份、原生物品字典互转、堆叠上限、优先合堆、物品快照） |
-| `(1, 3, 0)` | 原版容器适配、炼药锅功能开关、流体量化提取协议、物品身份规范化协议、`RecoveryError` 故障隔离 |
+- `1.3.0` 为对外发布的初始版本，本文档中的全部能力（FE、流体、物品、原版容器适配、炼药锅功能开关与故障隔离）均从该版本起完整提供。
+- 后续 `1.x` 次版本保持向后兼容，仅增量补充能力；主版本号变化代表不兼容调整。
+- 使用方默认检查 `api.API_VERSION[0] == 1` 即可；若未来依赖更高次版本新增的接口，再附加对应的 `api.API_VERSION >= (1, x, 0)` 检查。
 
 ### 服务端 Tick 与退出维护
 
@@ -315,7 +311,7 @@ total = api.distribute_energy(source, targets, amount, tx)
 
 ## 6. 流体能力（Fluid）
 
-### 6.1 流体身份与属性（自 1.1.0 起）
+### 6.1 流体身份与属性
 
 ```python
 coolant = api.fluid_resource("example:coolant", {
@@ -376,13 +372,13 @@ moved = api.move_fluid(source, target, fluid_id, amount, tx)
 total = api.distribute_fluid(source, targets, fluid_id, amount, tx)
 ```
 
-均返回实际转移的 mB 数量；支持量化源端协商（见 [8.3 节](#83-可选协议流体量化提取自-130-起)）。
+均返回实际转移的 mB 数量；支持量化源端协商（见 [8.3 节](#83-可选协议流体量化提取)）。
 
 ---
 
-## 7. 物品能力（自 1.2.0 起）
+## 7. 物品能力
 
-物品能力复用与 FE / 流体一致的服务发现、provider、Cell 与事务机制。接入前请检查 `api.API_VERSION >= (1, 2, 0)`。
+物品能力复用与 FE / 流体一致的服务发现、provider、Cell 与事务机制。
 
 ### 7.1 物品身份与原生物品字典
 
@@ -503,7 +499,7 @@ with api.open_transaction() as tx:
 - 多层视图**只能收紧权限**：外层声明输入槽不能恢复内层已禁用的方向；能源附加限额随原端点更新且不会放宽底层限额；视图的 `valid()` 仅附加额外生命周期约束。
 - 流体/物品视图在**未限制槽位且未新增输入过滤**时，无槽位调用原样委托给原端点，保留其整体批量调度逻辑；一旦限制槽位或增加 `accepts`，则会按视图顺序逐槽调用原端点的单槽方法（仅支持整体处理的自定义端点必须明确拒绝不支持的单槽操作）。生命周期、实际容量、堆叠上限及参与权限在提交时重验。
 
-### 8.3 可选协议：流体量化提取（自 1.3.0 起）
+### 8.3 可选协议：流体量化提取
 
 流体端点可实现 `extraction_candidates(resource, amount, tx, slots=None)`，用于支持按固定台阶存取的容器（如炼药锅）：
 
@@ -515,7 +511,7 @@ with api.open_transaction() as tx:
 - `move_fluid` / `distribute_fluid` 在可放弃子事务中探测候选，按从大到小依次尝试目标顺序与别名消重。当目标实际接收总量恰好也是合法候选时，精确扣源并保留本轮；否则放弃整轮（含暂存状态与通知）并尝试下一候选；无共同数量时返回 `0`。非法候选或无法兑现的报价仍抛 `TransactionError`。
 - 查询代理原样转发该方法；`fluid_view` 将指定槽与自身输出槽取交集，绝不扩大底层权限。候选不是跨 tick 预算，也不形成资源预留。
 
-### 8.4 可选协议：物品身份规范化（自 1.3.0 起）
+### 8.4 可选协议：物品身份规范化
 
 物品端点可实现 `normalize_resource(resource)`，用于抹平引擎边界的派生字段或默认表示差异：
 
@@ -526,7 +522,7 @@ with api.open_transaction() as tx:
 
 ---
 
-## 9. 原版容器适配（自 1.3.0 起）
+## 9. 原版容器适配
 
 服务端组件启动时自动注册受支持的原版物品容器（通过 `query(api.ITEM, ...)` 查询）。炼药锅内置流体 provider **默认关闭**，需操作员通过指令显式开启：
 
@@ -571,7 +567,7 @@ with api.open_transaction() as tx:
 - **普通水**：每次存取自动选择不超过请求量的最大完整水位差并返回实际差值。例如：空锅请求注入 `200 mB` -> 实际接收 `167 mB`；含 `333 mB` 时请求抽取 `200 mB` -> 实际抽出 `166 mB`（剩余 `167 mB`）。
 - **熔岩**：仅支持空锅与满锅之间的整桶（`1000 mB`）存取。请求 `999 mB` 返回 `0`，请求 `1001 mB` 最多移动 `1000 mB`。来源储量、目标空间与宿主单次预算均须 `>= 1000 mB`；库**不跨调用累计小额预算**（每次上限 `500 mB` 的管道无法直接搬运熔岩）。
 - 水与熔岩仅可在空锅时切换；带附加属性的流体不被视为普通水或熔岩。
-- 炼药锅通过量化候选协议（[8.3 节](#83-可选协议流体量化提取自-130-起)）参与 `move_fluid` / `distribute_fluid`：找不到共同支持的完整档位差时返回 `0`，既不留下部分注入，也不会将容量不足当作事务异常。宿主应严格按返回的实际数量扣除预算，不可假设每档均为 `167 mB`。
+- 炼药锅通过量化候选协议（[8.3 节](#83-可选协议流体量化提取)）参与 `move_fluid` / `distribute_fluid`：找不到共同支持的完整档位差时返回 `0`，既不留下部分注入，也不会将容量不足当作事务异常。宿主应严格按返回的实际数量扣除预算，不可假设每档均为 `167 mB`。
 
 ### 9.4 拒绝开放的容器与原生边界物品规范化
 
@@ -612,13 +608,12 @@ bdata["example:resources"] = {
 **递归属性树编码（流体 Schema 2 / 物品 Schema 1 共用）：**
 每个节点统一编码为 `{"type": 类型名, "value": 数据}`——整数用十进制字符串，`float` 用 `hex` 字符串，`bool` 用 `"0"`/`"1"`，`None` 用空字符串 `""`，`dict` 的值与 `list`/`tuple` 的元素均递归为同质属性记录 `dict`。
 
-### 恢复、兼容与迁移契约
+### 恢复与迁移契约
 
 - 在初始化阶段通过 `create_*_storage(..., saved=data)` 恢复，**不触发**修改通知。
 - **严格校验**：恢复时精确核对 schema、键集合、槽位集合、数量、身份与物理容量；损坏、未知槽位、非法无限状态或超容量数据直接报错，**绝不静默丢弃资源**。
 - 物品恢复校验的是物理容量，不因当前输入过滤或只出方向拒绝已有库存；`save_item` 同样不受当前输入方向或动态缩容影响。
-- **流体 Schema 1 兼容**：仍兼容读取 Schema 1 的字符串身份与浮点数量；若旧数量超出配置容量，仅当其恰好等于该容量转 `float32` 后的值时按容量恢复，其他超量仍报错。下次保存自动升级为 Schema 2——**1.0 版本无法读取 Schema 2，升级后切勿直接降级库版本**。
-- 槽位增删、容量缩小或历史旧存档迁移均由宿主自行处理（可传入自定义 `persist` 回调），本库不替宿主迁移旧数据。
+- 槽位增删、容量缩小或宿主自定义旧存档格式迁移均由宿主自行处理（可传入自定义 `persist` 回调），本库不替宿主迁移自定义数据。
 
 ---
 
@@ -645,14 +640,12 @@ assert result["ok"]
 
 ## 附录：公开接口速查表
 
-| 分类 | 成员 | 引入版本 |
-| :--- | :--- | :---: |
-| **常量与异常** | `API_VERSION`、`ENERGY`、`FLUID`、`ITEM`、`TransactionError` | `1.0.0`（`ITEM` 自 `1.2.0`） |
-| **故障异常** | `RecoveryError` | `1.3.0` |
-| **事务与维护** | `open_transaction`、`create_cell`、`flush`、`tick`、`invalidate`、`run_self_tests` | `1.0.0` |
-| **能力注册表** | `register_provider`、`unregister_provider`、`query`、`get_provider_revision` | `1.0.0`（`get_provider_revision` 建议 `hasattr` 检测） |
-| **能量（FE）** | `create_energy_storage`、`create_energy_handler`、`combine_energy`、`create_voiding_energy`、`energy_view`、`move_energy`、`distribute_energy`、`save_energy` | `1.0.0` |
-| **流体（Fluid）** | `create_fluid_storage`、`create_fluid_handler`、`fluid_view`、`move_fluid`、`distribute_fluid`、`save_fluid` | `1.0.0` |
-| **流体身份** | `fluid_resource`、`get_fluid_id`、`get_fluid_properties` | `1.1.0` |
-| **物品（Item）** | `item_resource`、`get_item_id`、`get_item_aux`、`get_item_properties`、`item_resource_from_stack`、`item_stack`、`create_item_storage`、`create_item_handler`、`item_view`、`move_item`、`distribute_item`、`insert_item_stacking`、`save_item` | `1.2.0` |
-| **端点可选协议** | `get_storage_ids(slots=None)`（1.1+）、`extraction_candidates(...)`（1.3+）、`normalize_resource(...)`（1.3+） | `1.1.0` / `1.3.0` |
+| 分类 | 成员 | 说明 |
+| :--- | :--- | :--- |
+| **常量与异常** | `API_VERSION`、`ENERGY`、`FLUID`、`ITEM`、`TransactionError`、`RecoveryError` | 版本号、能力标识、事务异常与不可恢复故障异常 |
+| **事务与维护** | `open_transaction`、`create_cell`、`flush`、`tick`、`invalidate`、`run_self_tests` | 事务开启、Cell 包装、维护刷新、代理失效与内置自测 |
+| **能力注册表** | `register_provider`、`unregister_provider`、`query`、`get_provider_revision` | 方块能力提供者注册、按面查询与修订号观测 |
+| **能量（FE）** | `create_energy_storage`、`create_energy_handler`、`combine_energy`、`create_voiding_energy`、`energy_view`、`move_energy`、`distribute_energy`、`save_energy` | FE 存储、组合、虚空接收、视图、搬运与快照 |
+| **流体（Fluid）** | `create_fluid_storage`、`create_fluid_handler`、`fluid_view`、`move_fluid`、`distribute_fluid`、`save_fluid`、`fluid_resource`、`get_fluid_id`、`get_fluid_properties` | 流体身份与属性、存储、视图、搬运与快照 |
+| **物品（Item）** | `item_resource`、`get_item_id`、`get_item_aux`、`get_item_properties`、`item_resource_from_stack`、`item_stack`、`create_item_storage`、`create_item_handler`、`item_view`、`move_item`、`distribute_item`、`insert_item_stacking`、`save_item` | 物品身份、原生物品字典互转、存储、视图、搬运、优先合堆与快照 |
+| **端点可选协议** | `get_storage_ids(slots=None)`、`extraction_candidates(resource, amount, tx, slots=None)`、`normalize_resource(resource)` | 自定义端点按槽消重、流体量化提取与物品身份规范化 |

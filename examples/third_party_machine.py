@@ -111,6 +111,9 @@ def transfer_pair(api, dimension, source_pos, target_pos):
             moved = api.move_energy(source, target, 200, tx)
             tx.commit()
             return moved
+    except api.RecoveryError:
+        # Unconfirmed recovery: report and halt scheduling for affected storage.
+        raise
     except api.TransactionError:
         # A controller/port changed; query fresh endpoints on the next scheduling pass.
         return 0

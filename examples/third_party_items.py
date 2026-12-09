@@ -5,7 +5,7 @@ import mod.server.extraServerApi as serverApi
 
 def get_transfer_api():
     api = serverApi.GetComponent(serverApi.GetLevelId(), "radium", "transfer")
-    if api is None or api.API_VERSION[0] != 1 or api.API_VERSION < (1, 2, 0):
+    if api is None or api.API_VERSION[0] != 1:
         return None
     return api
 
@@ -101,6 +101,9 @@ def push_items_up(api, dimension, source_pos, resource, budget):
             moved = api.move_item(source, target, resource, budget, tx)
             tx.commit()
             return moved
+    except api.RecoveryError:
+        # Unconfirmed recovery: report and halt scheduling for affected storage.
+        raise
     except api.TransactionError:
         # The host retries a fresh query on its next scheduled transport round.
         return 0
